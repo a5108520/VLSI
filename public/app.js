@@ -689,6 +689,8 @@ S.homeSecRadar = null;
 S.homeSecSubs = false;
 S.homeSecRadarSkill = 'All';
 S.homeDept = 'All';
+S.homePlanQ = 0;
+S.homePlanView = 'skill';
 const effSkillChart = () => S.homeSkillChart || 'radar';
 const effTrendChart = () => S.homeTrendChart || 'stack';
 S.secExp = new Set();
@@ -697,12 +699,14 @@ const homeCacheValid = () => homeCache && homeCache.year === S.year && homeCache
 const redrawHomeLocal = listScroll => {
   if (!homeCacheValid()) return pageHome();
   const st = [window.scrollX, window.scrollY, listScroll];
-  renderHome(homeCache.data);
+  renderHome(homeCache.data, homeCache.plan);
   const l2 = document.querySelector('.seclist'); if (l2 && st[2] != null) l2.scrollTop = st[2];
   window.scrollTo(st[0], st[1]);
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-hdept]'); if (b) { S.homeDept = b.dataset.hdept; homeCache = null; route(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hview]'); if (b) { S.homeView = b.dataset.hview; redrawHomeLocal(); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-hpq]'); if (b) { S.homePlanQ = Number(b.dataset.hpq) || 0; redrawHomeLocal(); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-hpview]'); if (b) { S.homePlanView = b.dataset.hpview; redrawHomeLocal(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hskchart]'); if (b) { S.homeSkillChart = b.dataset.hskchart; redrawHomeLocal(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-htrend]'); if (b) { S.homeTrendChart = b.dataset.htrend; redrawHomeLocal(); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-hrsk]'); if (b) { S.homeRadarSkill = b.dataset.hrsk; redrawHomeLocal(); } });
@@ -893,16 +897,212 @@ function workflowGraph(h) {
     '</div>';
 }
 
+function homePlanningPalette() {
+  const t = curTheme();
+  if (t === 'navy') return { actual: '#1d4ed8', plan: '#06b6d4', free: '#e2e8f0', ok: '#059669', warn: '#d97706', bad: '#e11d48' };
+  if (t === 'dark') return { actual: '#38bdf8', plan: '#a78bfa', free: '#253452', ok: '#2dd4bf', warn: '#fbbf24', bad: '#fb7185' };
+  if (t === 'classic') return { actual: '#16256b', plan: '#3d7bea', free: '#dbe3f1', ok: '#15803d', warn: '#b45309', bad: '#be123c' };
+  return { actual: '#2563eb', plan: '#7c3aed', free: '#e2e8f0', ok: '#059669', warn: '#d97706', bad: '#e11d48' };
+}
+
+function homePlanningSection(hp, homeSkills, colFn) {
+  if (!hp || hp.hidden) return '';
+  const pal = homePlanningPalette();
+  const tc = themeChartColors();
+  const freeCls = pct => (pct >= 30 ? 'ok' : pct >= 10 ? 'warn' : 'bad');
+  const utilCls = (u, d) => (!d ? 'zero' : u > 100 ? 'bad' : u >= 80 ? 'warn' : 'ok');
+  const utilCol = (u, d) => (!d ? pal.free : u > 100 ? pal.bad : u >= 80 ? pal.warn : pal.ok);
+
+  if (hp.selfOnly) {
+    const o = hp.own;
+    if (!o) {
+      return '<div class="card hplan-self"><h3>My resource allocation <span class="skctl"><span class="hplan-qtag">' + esc(hp.period) + '</span><a class="linkbtn" href="#planning/allocations">Open My Allocation &rarr;</a></span></h3>' +
+        '<div class="none">No employee record linked to your account.</div></div>';
+    }
+    const actPct = Math.max(0, o.actualAllocPct || 0);
+    const planPct = Math.max(0, o.planAllocPct || 0);
+    const freePct = Math.max(0, o.freePct || 0);
+    const denom = Math.max(100, actPct + planPct + freePct);
+    const bar = '<div class="hplan-stbar">' +
+      (actPct > 0 ? '<i style="width:' + (actPct / denom * 100).toFixed(1) + '%;background:' + pal.actual + '" data-tip="' + esc('Actual booked|' + actPct + '%') + '"></i>' : '') +
+      (planPct > 0 ? '<i style="width:' + (planPct / denom * 100).toFixed(1) + '%;background:' + pal.plan + '" data-tip="' + esc('Saved plans|' + planPct + '%') + '"></i>' : '') +
+      (freePct > 0 ? '<i style="width:' + (freePct / denom * 100).toFixed(1) + '%;background:' + pal.free + '" data-tip="' + esc('Free capacity|' + freePct + '%') + '"></i>' : '') +
+      '</div>';
+    const actChips = (o.allocations || []).map(a =>
+      '<span class="pl-chip is-actual"><span class="pl-src src-act">Actual</span>' + esc(a.project) + ' <b>' + a.pct + '%</b></span>'
+    );
+    const planChips = (o.planAllocations || []).map(p =>
+      '<span class="pl-chip is-plan' + (p.status === 'Draft' ? ' is-draft' : '') + '"><span class="pl-src ' + (p.status === 'Draft' ? 'src-draft' : 'src-plan') + '">' + (p.status === 'Draft' ? 'Plan · Draft' : 'Plan · Active') + '</span>' + esc(p.project) + ' <b>' + p.pct + '%</b></span>'
+    );
+    const chipsHtml = (actChips.length || planChips.length)
+      ? actChips.concat(planChips).join('')
+      : '<span class="hplan-lbl">No assignments in ' + esc(hp.period) + '.</span>';
+    const qPills = (hp.assignedPeriods || []).length
+      ? '<div class="hplan-self-qs"><span class="hplan-lbl">Assigned quarters:</span>' +
+          hp.assignedPeriods.map(p =>
+            '<a class="pl-qpill' + (p.isCurrent ? ' cur' : p.isUpcoming ? ' up' : '') + '" href="#planning/allocations/' + esc(p.period) + '">' +
+              esc(p.period) + ' <b>' + p.totalPct + '%</b></a>'
+          ).join('') +
+        '</div>'
+      : '';
+    return '<div class="card hplan-self">' +
+      '<h3>My resource allocation <span class="skctl"><span class="hplan-qtag">' + esc(hp.period) + '</span><a class="linkbtn" href="#planning/allocations/' + esc(hp.period) + '">Open My Allocation &rarr;</a></span></h3>' +
+      '<div class="hplan-sum">' +
+        '<div class="hplan-sum-l"><span class="hplan-upill ' + freeCls(freePct) + '">' + freePct + '% free</span>' +
+        '<span class="hplan-lbl">Actual <b>' + actPct + '%</b> &middot; Saved plans <b>' + planPct + '%</b></span></div>' +
+        '<div class="legend"><span><i style="background:' + pal.actual + '"></i>Actual</span><span><i style="background:' + pal.plan + '"></i>Saved plans</span><span><i style="background:' + pal.free + '"></i>Free</span></div>' +
+      '</div>' +
+      bar +
+      '<div class="hplan-self-chips">' + chipsHtml + '</div>' +
+      qPills +
+    '</div>';
+  }
+
+  const qs = hp.quarters || [];
+  if (!qs.length) return '';
+  const qi = Math.min(qs.length - 1, Math.max(0, S.homePlanQ || 0));
+  const q = qs[qi];
+
+  // Left card: 4-quarter SVG stacked forecast bar chart
+  const W = 460, H = 176, pl = 34, pr = 14, pt = 22, pb = 28;
+  const ch = H - pt - pb;
+  const maxTot = Math.max(1, ...qs.map(x => x.total || 0));
+  const y = v => pt + ch - (v / maxTot) * ch;
+  const band = (W - pl - pr) / qs.length;
+  const bw = Math.min(54, band * 0.56);
+
+  const gridLines = [0, 0.5, 1].map(f => {
+    const gv = Math.round(maxTot * f * 10) / 10;
+    const gy = y(maxTot * f);
+    return '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + gy.toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="' + tc.grid + '" stroke-dasharray="3 3"/>' +
+      '<text x="' + (pl - 6) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="' + tc.axis + '">' + (Number.isInteger(gv) ? gv : gv.toFixed(1)) + '</text>';
+  }).join('');
+
+  const clips = [];
+  const bars = qs.map((x, i) => {
+    const cx = pl + band * i + band / 2;
+    const bx = cx - bw / 2;
+    const tot = x.total || 0;
+    const actV = Math.min(tot, Math.max(0, x.actualFte || 0));
+    const planV = Math.min(Math.max(0, tot - actV), Math.max(0, x.planFte || 0));
+    const freeV = Math.max(0, tot - actV - planV);
+    const y0 = y(0);
+    const yAct = y(actV);
+    const yPlan = y(actV + planV);
+    const yTot = y(tot);
+    const barH = Math.max(0, y0 - yTot);
+    const clipId = 'hpClip' + i;
+    clips.push('<clipPath id="' + clipId + '"><rect x="' + bx.toFixed(1) + '" y="' + yTot.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + barH.toFixed(1) + '" rx="7" ry="7"/></clipPath>');
+    const sel = i === qi;
+    const tip = x.period + '|Free: ' + x.freeFte + ' / ' + tot + ' FTE (' + x.freePct + '%)|Actual booked: ' + x.actualFte + ' FTE|Saved plans: ' + x.planFte + ' FTE (' + x.planCount + ' plans)' + (x.overbooked ? '|Overbooked: ' + x.overbooked + ' engineer(s)' : '') + '|Click to inspect in Capacity & load';
+    const segs = tot > 0
+      ? '<g clip-path="url(#' + clipId + ')">' +
+          (freeV > 0 ? '<rect x="' + bx.toFixed(1) + '" y="' + yTot.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, yPlan - yTot).toFixed(1) + '" fill="' + pal.free + '"/>' : '') +
+          (planV > 0 ? '<rect x="' + bx.toFixed(1) + '" y="' + yPlan.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, yAct - yPlan).toFixed(1) + '" fill="' + pal.plan + '"/>' : '') +
+          (actV > 0 ? '<rect x="' + bx.toFixed(1) + '" y="' + yAct.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, y0 - yAct).toFixed(1) + '" fill="' + pal.actual + '"/>' : '') +
+        '</g>'
+      : '<rect x="' + bx.toFixed(1) + '" y="' + (y0 - 4).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="4" rx="2" fill="' + pal.free + '"/>';
+    const bg = sel
+      ? '<rect class="hpbar-bg" x="' + (bx - 9).toFixed(1) + '" y="' + (pt - 18).toFixed(1) + '" width="' + (bw + 18).toFixed(1) + '" height="' + (H - pt + 14).toFixed(1) + '" rx="10"/>'
+      : '<rect class="hpbar-hit" x="' + (bx - 9).toFixed(1) + '" y="' + (pt - 18).toFixed(1) + '" width="' + (bw + 18).toFixed(1) + '" height="' + (H - pt + 14).toFixed(1) + '" rx="10" fill="transparent"/>';
+    return '<g class="hpbar' + (sel ? ' is-sel' : '') + '" data-hpq="' + i + '" data-tip="' + esc(tip) + '">' +
+      bg + segs +
+      '<text x="' + cx.toFixed(1) + '" y="' + Math.max(12, yTot - 6).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="' + (sel ? '700' : '600') + '" fill="' + (sel ? tc.text : tc.axis) + '">' + x.freePct + '% free</text>' +
+      '<text x="' + cx.toFixed(1) + '" y="' + (H - 10).toFixed(1) + '" text-anchor="middle" font-size="11" font-weight="' + (sel ? '700' : '500') + '" fill="' + (sel ? tc.text : tc.axis) + '">' + esc(x.period) + '</text>' +
+    '</g>';
+  }).join('');
+
+  const leftCard = '<div class="card hplan-card">' +
+    '<h3>Quarterly resource forecast <span class="skctl"><a class="linkbtn" href="#planning/capacity">Open Planning &rarr;</a></span></h3>' +
+    '<div class="hplan-sum">' +
+      '<div class="hplan-sum-l"><span class="hplan-big">' + q.freeFte + ' / ' + q.total + ' FTE</span> <span class="hplan-lbl">free in ' + esc(q.period) + '</span> <span class="hplan-upill ' + freeCls(q.freePct) + '">' + q.freePct + '% free</span></div>' +
+      '<div class="hplan-meta"><span class="hplan-qtag">' + q.planCount + ' plan' + (q.planCount === 1 ? '' : 's') + '</span>' + (q.overbooked > 0 ? '<span class="hplan-upill bad">' + q.overbooked + ' overbooked</span>' : '') + '</div>' +
+    '</div>' +
+    '<svg class="hplan-svg" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" aria-label="4-quarter resource forecast"><defs>' + clips.join('') + '</defs>' + gridLines + bars + '</svg>' +
+    '<div class="hplan-foot">' +
+      '<div class="legend"><span><i style="background:' + pal.actual + '"></i>Actual booked</span><span><i style="background:' + pal.plan + '"></i>Saved plans</span><span><i style="background:' + pal.free + '"></i>Free</span></div>' +
+      '<a class="linkbtn" href="#planning/allocations/' + esc(q.period) + '">Open ' + esc(q.period) + ' allocations &rarr;</a>' +
+    '</div>' +
+  '</div>';
+
+  // Right card: Capacity & load (By skill | By section)
+  const viewMode = S.homePlanView === 'sec' ? 'sec' : 'skill';
+  let rightBody = '', rightCap = '', rightLeg = '';
+  if (viewMode === 'sec') {
+    rightCap = 'Actual + saved plans load by section in ' + esc(q.period) + ' &middot; click a row for Allocations';
+    const secs = q.sections || [];
+    rightBody = secs.length
+      ? '<div class="hplan-list">' + secs.map(s => {
+          const a = Math.max(0, s.actualPct || 0);
+          const p = Math.max(0, s.planPct || 0);
+          const fr = Math.max(0, s.freePct || 0);
+          const den = Math.max(100, a + p + fr);
+          const tip = 'Section ' + s.name + ' (' + q.period + ')|' + s.total + ' engineers|Actual booked: ' + a + '%|Saved plans: ' + p + '%|Free: ' + fr + '% (' + s.freeFte + ' FTE)' + (s.overbooked ? '|Overbooked: ' + s.overbooked : '');
+          return '<div class="hplan-secrow" data-go="#planning/allocations/' + esc(q.period) + '" data-tip="' + esc(tip) + '">' +
+            '<span class="hplan-sname">' + secAv(s.name, 'sec') + '<span>Section ' + esc(s.name) + ' <small>(' + s.total + ')</small></span></span>' +
+            '<div class="hplan-stbar">' +
+              (a > 0 ? '<i style="width:' + (a / den * 100).toFixed(1) + '%;background:' + pal.actual + '"></i>' : '') +
+              (p > 0 ? '<i style="width:' + (p / den * 100).toFixed(1) + '%;background:' + pal.plan + '"></i>' : '') +
+              (fr > 0 ? '<i style="width:' + (fr / den * 100).toFixed(1) + '%;background:' + pal.free + '"></i>' : '') +
+            '</div>' +
+            '<span class="hplan-val">' + s.freeFte + ' / ' + s.total + ' FTE</span>' +
+            '<span class="hplan-upill ' + freeCls(fr) + '">' + fr + '% free</span>' +
+          '</div>';
+        }).join('') + '</div>'
+      : '<div class="none">No engineers in this scope.</div>';
+    rightLeg = '<div class="legend"><span><i style="background:' + pal.actual + '"></i>Actual booked</span><span><i style="background:' + pal.plan + '"></i>Saved plans</span><span><i style="background:' + pal.free + '"></i>Free</span></div>';
+  } else {
+    rightCap = 'Quarterly Est. EM supply vs. public plan demand in ' + esc(q.period) + ' &middot; click a row for Capacity &amp; Risk';
+    const sks = q.skills || [];
+    const maxEm = Math.max(1, ...sks.map(s => Math.max(s.supplyEm || 0, s.demandEm || 0)));
+    rightBody = sks.length
+      ? '<div class="hplan-list">' + sks.map(s => {
+          const supW = Math.min(100, Math.max(0, (s.supplyEm || 0) / maxEm * 100));
+          const demW = Math.min(100, Math.max(0, (s.demandEm || 0) / maxEm * 100));
+          const uCls = utilCls(s.utilPct || 0, s.demandEm || 0);
+          const dCol = utilCol(s.utilPct || 0, s.demandEm || 0);
+          const tip = s.name + ' (' + q.period + ')|Supply: ' + s.supplyEm + ' EM (Free: ' + s.freeEm + ' EM)|Public plan demand: ' + s.demandEm + ' EM|Utilization: ' + s.utilPct + '%';
+          return '<div class="hplan-skrow" data-go="#planning/capacity" data-tip="' + esc(tip) + '">' +
+            '<span class="hplan-sname" title="' + esc(s.name) + '"><i class="sdot" style="background:' + colFn(s.code) + '"></i><span class="sslabel">' + esc(s.code) + '</span></span>' +
+            '<div class="hplan-bars">' +
+              '<div class="hplan-trk"><i style="width:' + supW.toFixed(1) + '%;background:' + pal.actual + '"></i></div>' +
+              '<div class="hplan-trk"><i style="width:' + demW.toFixed(1) + '%;background:' + dCol + '"></i></div>' +
+            '</div>' +
+            '<span class="hplan-val">' + s.demandEm + ' / ' + s.supplyEm + ' EM</span>' +
+            '<span class="hplan-upill ' + uCls + '">' + (s.utilPct || 0) + '%</span>' +
+          '</div>';
+        }).join('') + '</div>'
+      : '<div class="none">No skill capacity data.</div>';
+    rightLeg = '<div class="legend"><span><i style="background:' + pal.actual + '"></i>Supply EM</span><span><i style="background:' + pal.ok + '"></i>Demand &lt;80%</span><span><i style="background:' + pal.warn + '"></i>80&ndash;100%</span><span><i style="background:' + pal.bad + '"></i>&gt;100%</span></div>';
+  }
+
+  const rightCard = '<div class="card hplan-card">' +
+    '<h3>Capacity &amp; load <span class="skctl"><span class="hplan-qtag">' + esc(q.period) + '</span><span class="sg"><button class="' + (viewMode === 'skill' ? 'on' : '') + '" data-hpview="skill">By skill</button><button class="' + (viewMode === 'sec' ? 'on' : '') + '" data-hpview="sec">By section</button></span></span></h3>' +
+    '<div class="cap">' + rightCap + '</div>' +
+    rightBody + rightLeg +
+  '</div>';
+
+  return '<div class="hg2 hplan-row">' + leftCard + rightCard + '</div>';
+}
+
 async function pageHome() {
-  let h = await api('/api/home' + (S.homeDept && S.homeDept !== 'All' ? '?department=' + encodeURIComponent(S.homeDept) : ''));
+  const deptQ = S.homeDept && S.homeDept !== 'All' ? '?department=' + encodeURIComponent(S.homeDept) : '';
+  const isGuest = M.me.role === 'Guest';
+  let [h, hp] = await Promise.all([
+    api('/api/home' + deptQ),
+    isGuest ? Promise.resolve(null) : api('/api/planning/home' + deptQ).catch(() => null),
+  ]);
   if (S.homeDept && S.homeDept !== 'All' && h.availableDepartments && h.availableDepartments.length && !h.availableDepartments.includes(S.homeDept)) {
     S.homeDept = 'All';
-    h = await api('/api/home');
+    [h, hp] = await Promise.all([
+      api('/api/home'),
+      isGuest ? Promise.resolve(null) : api('/api/planning/home').catch(() => null),
+    ]);
   }
-  homeCache = { year: S.year, dept: S.homeDept || 'All', data: h };
-  renderHome(h);
+  homeCache = { year: S.year, dept: S.homeDept || 'All', data: h, plan: hp };
+  renderHome(h, hp);
 }
-function renderHome(h) {
+function renderHome(h, hp) {
   const k = h.kpi, v = $('#view');
   const availDepts = h.availableDepartments || (h.departments || []).map(d => d.department);
   const fullOrg = h.scope ? h.scope.fullOrg : true;
@@ -1018,7 +1218,8 @@ function renderHome(h) {
     '<div class="pace-hdr"><span class="pace-hdr-t">Cycle completion pace</span><span class="pace-sum-inline"><span class="pace-big">' + k.approved + ' / ' + k.engineers + '</span> <span class="pace-sub">' + pc(k.approved, k.engineers) + '% approved' + (oneDept ? ' in ' + esc(oneDept) : '') + '</span></span></div>' +
     heroTrend(h) + '</div>' +
     '</div>' +
-    '<div class="hg2">' + skillCard + secCard + '</div>';
+    '<div class="hg2">' + skillCard + secCard + '</div>' +
+    homePlanningSection(hp, h.skills, col);
   v.innerHTML =
     scopeBar + '<div class="kpis">' +
     kp('Engineers', k.engineers, 'across ' + k.sections + ' ' + secWord(k.sections) + (oneDept ? ' in ' + esc(oneDept) : k.departments > 1 ? ' in ' + k.departments + ' departments' : ''), '', '#sections/section', '', 'Click to open the section table') +

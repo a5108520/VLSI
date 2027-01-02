@@ -732,6 +732,28 @@ const post = (p, as, body) => req('POST', p, as, body);
     await post('/api/planning/projects/delete', 'head.dept@example.com', { id: pPrivN.j.project.id });
   }
 
+  // 8b. Home Resource Planning summary endpoint (/api/planning/home)
+  {
+    const hmMgr = await get('/api/planning/home', 'head.dept@example.com', 'period=2027-Q1');
+    const hmDept = await get('/api/planning/home', 'head.dept@example.com', 'period=2027-Q1&department=' + encodeURIComponent(hmMgr.j.quarters[0].sections[0].department));
+    const hmEng = await get('/api/planning/home', 'eng.a01@example.com', 'period=2027-Q1');
+    const hmGuest = await get('/api/planning/home', undefined, 'period=2027-Q1');
+    check('GET /api/planning/home returns 4-quarter forecast for manager with department filter',
+      hmMgr.s === 200 && hmMgr.j.hidden === false && hmMgr.j.selfOnly === false &&
+      Array.isArray(hmMgr.j.quarters) && hmMgr.j.quarters.length === 4 &&
+      hmMgr.j.quarters[0].period === '2027-Q1' && hmMgr.j.quarters[3].period === '2027-Q4' &&
+      Array.isArray(hmMgr.j.quarters[0].skills) && hmMgr.j.quarters[0].skills.length > 0 &&
+      Array.isArray(hmMgr.j.quarters[0].sections) && hmMgr.j.quarters[0].sections.length > 0 &&
+      hmDept.s === 200 && hmDept.j.quarters.length === 4 &&
+      hmDept.j.quarters[0].total <= hmMgr.j.quarters[0].total,
+      { mgrQ: hmMgr.j.quarters && hmMgr.j.quarters.length, deptTot: hmDept.j.quarters && hmDept.j.quarters[0].total });
+    check('GET /api/planning/home returns selfOnly for engineer and blocks guest with 403',
+      hmEng.s === 200 && hmEng.j.hidden === false && hmEng.j.selfOnly === true &&
+      !!hmEng.j.own && Array.isArray(hmEng.j.assignedPeriods) &&
+      hmGuest.s === 403,
+      { eng: hmEng.j && { selfOnly: hmEng.j.selfOnly, hasOwn: !!hmEng.j.own }, guestStatus: hmGuest.s, guest: hmGuest.j });
+  }
+
   // 9. Styled XLSX writer produces valid ZIP and strips messy values
   const XL = require('../public/xlsx.js');
   const buf = XL.buildSheets([

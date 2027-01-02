@@ -7665,6 +7665,52 @@ table.has-spot .htile.spot-on { opacity: 1; filter: none; box-shadow: 0 0 0 2px 
 main#view:has(> .kpis) > .hg { flex: 0 0 auto; margin-bottom: 16px; }
 .hg2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; margin-bottom: 16px; }
 @media (max-width: 1100px) { .hg2 { grid-template-columns: 1fr; } }
+
+/* Home Resource Planning (Row 3) */
+.hplan-row { margin-top: 0; }
+.hplan-card { display: flex; flex-direction: column; min-width: 0; }
+.hplan-card > h3, .hplan-self > h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px 10px; flex-wrap: wrap; }
+.hplan-qtag { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; background: var(--ui-surface2, #f1f5f9); border: 1px solid var(--ui-border, #e2e8f0); color: var(--ui-ink, #334155); font-size: .72rem; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0; text-transform: none; }
+.hplan-sum { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin: 2px 0 10px; }
+.hplan-sum-l { display: inline-flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
+.hplan-meta { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.hplan-big { font-size: 1.25rem; font-weight: 800; color: var(--th-ink, var(--ui-ink, #0f172a)); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.hplan-lbl { font-size: .78rem; color: var(--th-mut, var(--ui-mut, #64748b)); }
+.hplan-svg { display: block; width: 100%; height: 176px; margin: 2px 0 8px; overflow: visible; }
+.hplan-svg .hpbar { cursor: pointer; }
+.hplan-svg .hpbar-bg { fill: var(--ui-surface2, rgba(37, 99, 235, .06)); stroke: var(--ui-c3, #93c5fd); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.hplan-svg .hpbar:hover:not(.is-sel) .hpbar-hit { fill: rgba(100, 116, 139, .06); }
+.hplan-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--ui-border, #eef2f6); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.hplan-foot .legend { margin: 0; }
+.hplan-list { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; max-height: 224px; overflow-y: auto; padding-right: 2px; }
+.hplan-skrow, .hplan-secrow { display: grid; grid-template-columns: minmax(96px, 128px) minmax(80px, 1fr) auto 58px; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; cursor: pointer; transition: background .14s ease; }
+.hplan-secrow { grid-template-columns: minmax(112px, 148px) minmax(80px, 1fr) auto 68px; }
+.hplan-skrow:hover, .hplan-secrow:hover { background: var(--ui-hover, #f4f7fb); }
+.hplan-sname { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: .82rem; font-weight: 600; color: var(--th-ink, var(--ui-ink, #1e293b)); }
+.hplan-sname small { font-weight: 500; color: var(--th-mut, var(--ui-mut, #64748b)); }
+.hplan-sname .sdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.hplan-sname .eng-av.sec-av { width: 22px; height: 22px; font-size: .64rem; margin-right: 0; flex: none; }
+.hplan-bars { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.hplan-trk { height: 6px; border-radius: 999px; background: var(--ui-surface2, #edf2f7); overflow: hidden; }
+.hplan-trk > i { display: block; height: 100%; border-radius: 999px; }
+.hplan-stbar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--ui-surface2, #edf2f7); width: 100%; }
+.hplan-stbar > i { display: block; height: 100%; flex: none; }
+.hplan-val { font-size: .74rem; color: var(--th-mut, var(--ui-mut, #64748b)); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.hplan-upill { display: inline-flex; align-items: center; justify-content: center; padding: 2px 8px; border-radius: 999px; font-size: .71rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hplan-upill.ok { background: #ecfdf5; color: #047857; }
+.hplan-upill.warn { background: #fef3c7; color: #b45309; }
+.hplan-upill.bad { background: #ffe4e6; color: #be123c; }
+.hplan-upill.zero { background: var(--ui-surface2, #f1f5f9); color: var(--th-mut, var(--ui-mut, #64748b)); }
+.hplan-card .legend { margin-top: auto; }
+.hplan-self { margin-bottom: 16px; }
+.hplan-self .hplan-stbar { margin-bottom: 10px; }
+.hplan-self-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.hplan-self-qs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--ui-border, #eef2f6); }
+.hplan-self-qs .pl-qpill { text-decoration: none; }
+@media (max-width: 680px) {
+  .hplan-skrow, .hplan-secrow { grid-template-columns: 1fr auto; gap: 4px 8px; }
+  .hplan-bars, .hplan-stbar { grid-column: 1 / -1; order: 3; }
+}
 .card > h3 { flex-wrap: wrap; gap: 6px 10px; }
 
 .pacecard .pace-sum { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
@@ -8614,6 +8660,17 @@ html[data-theme="dark"] .tblw table td.col-hl { background: rgba(56, 189, 248, .
 html[data-theme="dark"] .legend.hleg .hleg-item:hover { background: var(--ui-surface2); }
 html[data-theme="dark"] .legend.hleg .hleg-item.on { background: rgba(59, 130, 246, .22); border-color: #60a5fa; color: #bfdbfe; }
 html[data-theme="dark"] .mdlg .tblw { background: var(--ui-card); border-color: var(--ui-border); box-shadow: none; }
+html[data-theme="dark"] .hplan-qtag { background: var(--ui-surface2); border-color: var(--ui-border2); color: var(--ui-ink); }
+html[data-theme="dark"] .hplan-svg .hpbar-bg { fill: rgba(56, 189, 248, .08); stroke: rgba(56, 189, 248, .45); }
+html[data-theme="dark"] .hplan-svg .hpbar:hover:not(.is-sel) .hpbar-hit { fill: rgba(148, 163, 184, .08); }
+html[data-theme="dark"] .hplan-skrow:hover,
+html[data-theme="dark"] .hplan-secrow:hover { background: var(--ui-hover); }
+html[data-theme="dark"] .hplan-trk,
+html[data-theme="dark"] .hplan-stbar { background: var(--ui-surface2); }
+html[data-theme="dark"] .hplan-upill.ok { background: rgba(16, 185, 129, .20); color: #6ee7b7; }
+html[data-theme="dark"] .hplan-upill.warn { background: rgba(245, 158, 11, .20); color: #fde68a; }
+html[data-theme="dark"] .hplan-upill.bad { background: rgba(244, 63, 94, .22); color: #fda4af; }
+html[data-theme="dark"] .hplan-upill.zero { background: var(--ui-surface2); color: #94a3b8; }
 
 @media print {
   html[data-theme]:not([data-theme="classic"]) .top { background-image: none !important; box-shadow: none !important; }

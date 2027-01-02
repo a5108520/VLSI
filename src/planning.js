@@ -1785,10 +1785,141 @@ function create(db, { HttpError, audit, nowD }) {
     });
   }
 
+  function homeSummaryGet(me, q, year) {
+    if (!me || me.role === 'Guest') return { hidden: true };
+    const sc = scopeOf(me);
+    const basePeriod = isPeriod(q.get('period')) ? q.get('period') : defaultPeriod();
+
+    if (!sc.isManager) {
+      const allEngs = loadEngineers(year, basePeriod, { includeUnapproved: false, viewerId: me.id, viewerIsAdmin: false, planMode: 'active_draft' });
+      const own = allEngs.find(e => e.id === me.id);
+      const assignedPeriods = me.id > 0 ? computeAssignedPeriodsForEmp(me.id) : [];
+      return {
+        hidden: false,
+        selfOnly: true,
+        period: basePeriod,
+        assignedPeriods,
+        own: own ? {
+          code: own.code, name: own.name,
+          department: own.department, section: own.section,
+          actualAllocPct: own.actualAllocPct, planAllocPct: own.planAllocPct,
+          allocPct: own.allocPct, freePct: own.freePct,
+          allocations: own.allocations, planAllocations: own.planAllocations,
+        } : null,
+      };
+    }
+
+    const deptF = String(q.get('department') || 'All').trim();
+    const qPeriods = [0, 1, 2, 3].map(i => shiftPeriod(basePeriod, i));
+    const multMap = multMapOf(getMultipliers());
+    const skills = activeSkills(year);
+    const projRows = all("SELECT * FROM plan_project WHERE status IN ('Draft','Active') AND visibility='public'").filter(sc.canViewProj);
+    const demandsByProj = new Map();
+    for (const d of all('SELECT project_id, skill_code, effort_em FROM plan_demand')) {
+      let arr = demandsByProj.get(d.project_id);
+      if (!arr) { arr = []; demandsByProj.set(d.project_id, arr); }
+      arr.push(d);
+    }
+
+    const quarters = qPeriods.map(period => {
+      const engs = loadEngineers(year, period, { includeUnapproved: false, viewerId: me.id, viewerIsAdmin: sc.role === 'Admin', planMode: 'active_draft' })
+        .filter(sc.canViewEmp)
+        .filter(e => deptF === 'All' || e.department === deptF);
+      const total = engs.length;
+      let sumAct = 0, sumPlan = 0, sumFree = 0, overbooked = 0;
+      const secMap = new Map();
+      for (const e of engs) {
+        const a = e.actualAllocPct || 0;
+        const p = e.planAllocPct || 0;
+        const fr = e.freePct || 0;
+        sumAct += a;
+        sumPlan += p;
+        sumFree += fr;
+        if ((e.allocPct || 0) > 100) overbooked++;
+        const sk = e.department === 'Default' ? e.section : e.department + '/' + e.section;
+        let sg = secMap.get(sk);
+        if (!sg) { sg = { key: sk, department: e.department, name: e.section, total: 0, sumAct: 0, sumPlan: 0, sumFree: 0, overbooked: 0 }; secMap.set(sk, sg); }
+        sg.total++;
+        sg.sumAct += a;
+        sg.sumPlan += p;
+        sg.sumFree += fr;
+        if ((e.allocPct || 0) > 100) sg.overbooked++;
+      }
+
+      const qStart = periodToMonth(period);
+      const qEnd = qStart != null ? qStart + 3 : null;
+      const demandBySkill = {};
+      const planPairs = new Set();
+      for (const pr of projRows) {
+        const pStart = planStartMonth(pr.period, pr.start_month, pr.start_part);
+        const durM = Math.max(0.25, Number(pr.duration_months) || 3);
+        if (pStart == null || qStart == null) continue;
+        const ov = Math.min(qEnd, pStart + durM) - Math.max(qStart, pStart);
+        if (ov <= TIME_EPS) continue;
+        planPairs.add(normKey(pr.name) + '|' + normKey(pr.subproject));
+        const qShare = Math.min(1, ov / durM);
+        const pds = demandsByProj.get(pr.id) || [];
+        for (const d of pds) {
+          demandBySkill[d.skill_code] = (demandBySkill[d.skill_code] || 0) + d.effort_em * qShare;
+        }
+      }
+
+      const skillRows = skills.map(k => {
+        let supplyEm = 0, freeEm = 0;
+        for (const e of engs) {
+          const lv = e.skills[k.code];
+          if (lv == null) continue;
+          const m = (multMap[lv] || { mult: 0.35 }).mult;
+          supplyEm += m * 3;
+          freeEm += m * 3 * ((e.freePct || 0) / 100);
+        }
+        const demandEm = demandBySkill[k.code] || 0;
+        return {
+          code: k.code,
+          name: k.name,
+          supplyEm: r1(supplyEm),
+          freeEm: r1(freeEm),
+          demandEm: r1(demandEm),
+          utilPct: supplyEm > 0 ? Math.round((demandEm / supplyEm) * 100) : 0,
+        };
+      });
+
+      const secRows = [...secMap.values()]
+        .sort((a, b) => a.key.localeCompare(b.key))
+        .map(sg => ({
+          key: sg.key,
+          department: sg.department,
+          name: sg.name,
+          total: sg.total,
+          actualPct: sg.total ? Math.round(sg.sumAct / sg.total) : 0,
+          planPct: sg.total ? Math.round(sg.sumPlan / sg.total) : 0,
+          freePct: sg.total ? Math.round(sg.sumFree / sg.total) : 0,
+          freeFte: r1(sg.sumFree / 100),
+          overbooked: sg.overbooked,
+        }));
+
+      return {
+        period,
+        total,
+        actualFte: r1(sumAct / 100),
+        planFte: r1(sumPlan / 100),
+        freeFte: r1(sumFree / 100),
+        freePct: total ? Math.round(sumFree / total) : 0,
+        overbooked,
+        planCount: planPairs.size,
+        skills: skillRows,
+        sections: secRows,
+      };
+    });
+
+    return { hidden: false, selfOnly: false, period: basePeriod, department: deptF, quarters };
+  }
+
   function handle(method, p, q, body, me, year) {
     if (!p.startsWith('/api/planning/')) return undefined;
     body = body && typeof body === 'object' ? body : {};
     switch (method + ' ' + p) {
+      case 'GET /api/planning/home': return homeSummaryGet(me, q, year);
       case 'GET /api/planning/capacity': return capacityGet(me, q, year);
       case 'POST /api/planning/multipliers': return multipliersSave(me, body);
       case 'GET /api/planning/projects': return projectsGet(me, q, year);
