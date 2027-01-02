@@ -5,6 +5,8 @@
   const EW_PER_EM = 4;
   const r2 = v => (v == null || !Number.isFinite(v) ? 0 : Math.round(v * 100) / 100);
   const r1 = v => (v == null || !Number.isFinite(v) ? '-' : (Math.round(v * 10) / 10).toFixed(1));
+  const plEngAv = nm => (typeof engAv === 'function' ? engAv(nm) : '');
+  const plSecAv = (lbl, kind) => (typeof secAv === 'function' ? secAv(lbl, kind) : '');
   const plState = {
     period: '',
     dept: 'All',
@@ -460,13 +462,14 @@
             const commHtml = '<small>' + m.existingAllocPct + '% actual' +
               (m.otherPlanPct > 0 ? ' &middot; <b class="pl-oplan" data-tip="' + esc(opTip) + '">+' + m.otherPlanPct + '% other plans</b>' : '') +
               ' &middot; ' + m.effFreePct + '% free</small>';
+            const projTone = m.projectedTotalPct > 100 ? 'lo' : m.projectedTotalPct === 100 ? 'mid' : 'hi';
             return '<tr>' +
-              '<td class="l"><b>' + esc(m.name) + '</b> <small class="nv">(' + esc(m.code) + ')</small></td>' +
+              '<td class="l">' + plEngAv(m.name) + '<b>' + esc(m.name) + '</b> <small class="nv">(' + esc(m.code) + ')</small></td>' +
               '<td>' + esc(m.section) + '</td>' +
               '<td class="l">' + skillsTxt + '</td>' +
               '<td><b>' + m.planPct + '%</b></td>' +
               '<td>' + commHtml + '</td>' +
-              '<td><div class="pl-bar" style="height:7px;min-width:74px"><i class="' + bCls + '" style="width:' + Math.min(100, m.projectedTotalPct) + '%"></i></div><small><span class="pl-risk ' + stCls + '" style="margin-top:3px">' + m.projectedTotalPct + '% &middot; ' + esc(m.status) + '</span></small></td>' +
+              '<td><div class="prg ' + projTone + '"><b class="pctn">' + m.projectedTotalPct + '%</b><div class="pb"><i style="width:' + Math.min(100, m.projectedTotalPct) + '%"></i></div></div><div style="margin-top:3px"><span class="pl-risk ' + stCls + '">' + esc(m.status) + '</span></div></td>' +
               '<td><b>' + m.totalContrib.toFixed(2) + '</b> <small class="nv">EM/mo</small></td>' +
               '<td class="l">' + (roleTags || '<span class="nv">Member</span>') + '</td>' +
               '<td>' + (o.editable && m.assignments.length ? '<button type="button" class="btn" data-rm-emp="' + m.employeeId + '">Remove</button>' : '') + '</td>' +
@@ -771,7 +774,7 @@
       const expAttr = isTot ? '' : (' data-cap-exp="' + esc(label) + '"');
       return '<td class="l' + (isTot ? '' : ' pl-scexp') + '"' + expAttr + ' data-tip="' + esc(scTip) + '">' +
         '<div class="pl-sctop">' +
-          (isTot ? '<b class="pl-scname">' + esc(label) + '</b>' : '<span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span><b class="pl-scname">' + esc(label) + '</b>') +
+          (isTot ? plSecAv('ALL', 'tot') + '<b class="pl-scname">' + esc(label) + '</b>' : '<span class="pl-chev">' + (isExp ? '&#9662;' : '&#9656;') + '</span>' + plSecAv(label.split('/').pop() || label, 'sec') + '<b class="pl-scname">' + esc(label) + '</b>') +
           '<span class="pl-bf ' + tsCls + '">' + tsTxt + '</span></div>' +
         '<div class="pl-scsub">' + count + ' HC &middot; <span class="pl-frtxt">' + r1(freeFte) + ' free (' + pct + '%)</span></div>' +
         '<div class="pl-scem">~' + r1(freeEmScaled) + ' free ' + uQtr + ' &middot; ' + (g.readySkills || 0) + '/' + (g.totalSkills || d.skills.length) + ' ready &middot; ' + (g.leads ? (g.leads + 'L') : '<span class="pl-warn-txt">0 leads</span>') + '</div>' +
@@ -802,7 +805,7 @@
         const eTip = e.name + ' (' + e.code + ')|Avg mult: ' + (e.avgMult != null ? e.avgMult.toFixed(2) + 'x' : '-') + '|Est. ' + uQtr + ' (avg mult): ~' + r1(eTotScaled) + ' total / ~' + r1(eFreeScaled) + ' free|Free: ' + e.freePct + '% (' + eActPct + '% actual' + (ePlPct > 0 ? ' + ' + ePlPct + '% plan' : '') + ')' + (loadLines.length ? '|' + loadLines.join('|') : '');
         const subBreakdown = ePlPct > 0 ? (' &middot; <span class="pl-oplan">' + eActPct + '% act + ' + ePlPct + '% plan</span>') : '';
         const nameCell = '<td class="l pl-esc" data-tip="' + esc(eTip) + '">' +
-          '<div class="pl-sctop"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ')</small> <span class="pl-bf ' + erCls + '">' + erTxt + '</span> ' + srcBadge(e.skillSource) + '</div>' +
+          '<div class="pl-sctop">' + plEngAv(e.name) + '<b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ')</small> <span class="pl-bf ' + erCls + '">' + erTxt + '</span> ' + srcBadge(e.skillSource) + '</div>' +
           '<div class="pl-scsub">' + e.freePct + '% free' + subBreakdown + ' &middot; ~' + r1(eFreeScaled) + ' free ' + uQtr + '</div></td>';
         const skCells = d.skills.map(k => {
           const lv = e.skills[k.code];
@@ -812,19 +815,16 @@
           const mainV = (plState.showFree ? se.freeEstEm : se.estEm) * uMult;
           const subV = plState.showFree ? ('of ' + r1(se.estEm * uMult)) : (r1(se.freeEstEm * uMult) + ' free');
           const gl = e.goals && e.goals[k.code];
-          let lvCls = 'gry', lvTxt = 'L' + lv;
-          if (lv >= 4) { lvCls = 'ok'; lvTxt = 'L' + lv + ' Lead'; }
-          else if (lv === 3) { lvCls = 'blu'; lvTxt = 'L3 Ready'; }
-          else if (gl != null && gl > lv) { lvCls = 'amb'; lvTxt = 'L' + lv + '\u2192L' + gl; }
-          else { lvCls = 'red'; lvTxt = 'L' + lv + ' Jr'; }
+          const tileHtml = '<span class="htile l' + Math.min(5, Math.max(1, Math.round(lv))) + ' sm">L' + lv + '</span>';
+          const goalNote = (gl != null && gl > lv) ? ' &middot; <span class="pl-oplan">&rarr;L' + gl + '</span>' : '';
           const mLine = lv >= 4 ? ('|Can mentor ' + mi.mentor_cap + ' junior(s)') : lv <= 2 ? ('|Needs mentor (-' + r2(mi.mentor_need * 3 * uMult) + ' ' + uLbl + '/qtr)') : '';
           const tip = e.name + ' · ' + k.code + '|Level: L' + lv + ' (' + se.mult.toFixed(2) + 'x mult)|Est. ' + uQtr + ': ' + r1(se.estEm * uMult) + ' total / ' + r1(se.freeEstEm * uMult) + ' free' + mLine + (gl != null ? '|Personal goal: L' + gl : '') + '|Free: ' + e.freePct + '%';
           if (plState.capCompact) {
-            return '<td class="pl-ec" data-tip="' + esc(tip) + '"><div class="pl-ectop"><span><b>' + r1(mainV) + '</b> <small>' + uLbl + '</small></span><span class="pl-bf ' + lvCls + '" style="margin-left:auto">' + lvTxt + '</span></div></td>';
+            return '<td class="pl-ec" data-tip="' + esc(tip) + '"><div class="pl-ectop"><span><b>' + r1(mainV) + '</b> <small>' + uLbl + '</small></span>' + tileHtml + '</div></td>';
           }
           return '<td class="pl-ec" data-tip="' + esc(tip) + '">' +
-            '<div class="pl-ectop"><b>' + r1(mainV) + '</b> <small>' + uLbl + '</small> <span class="pl-ecsub">' + subV + '</span></div>' +
-            '<div class="pl-ecbot"><span class="pl-bf ' + lvCls + '">' + lvTxt + '</span></div></td>';
+            '<div class="pl-ectop"><span><b>' + r1(mainV) + '</b> <small>' + uLbl + '</small></span>' + tileHtml + '</div>' +
+            '<div class="pl-ecbot"><span class="pl-ecsub">' + subV + goalNote + '</span></div></td>';
         }).join('');
         return '<tr class="pl-engrow">' + nameCell + skCells + '</tr>';
       }).join('');
@@ -985,6 +985,22 @@
         pageCapacity();
       };
     });
+    const capTbl = document.querySelector('.pl-mcard .pl-tbl');
+    if (capTbl) {
+      let curCol = -1;
+      const clearCol = () => { if (curCol >= 0) { capTbl.querySelectorAll('.col-hl').forEach(x => x.classList.remove('col-hl')); curCol = -1; } };
+      capTbl.addEventListener('mouseover', ev => {
+        const td = ev.target.closest('td.pl-c, td.pl-ec');
+        if (!td || !capTbl.contains(td)) { clearCol(); return; }
+        const ci = td.cellIndex;
+        if (ci === curCol) return;
+        clearCol(); curCol = ci;
+        const ths = capTbl.querySelectorAll('thead tr:first-child th');
+        if (ths[ci]) ths[ci].classList.add('col-hl');
+        capTbl.querySelectorAll('tbody tr').forEach(tr => { if (tr.children[ci]) tr.children[ci].classList.add('col-hl'); });
+      });
+      capTbl.addEventListener('mouseleave', clearCol);
+    }
     if ($('#plCapExpAll')) $('#plCapExpAll').onclick = () => {
       if (allCapExp) plState.capExp.clear();
       else d.matrix.forEach(g => plState.capExp.add(g.scope));
@@ -1263,12 +1279,12 @@
         estRm = computeRoadmapData(rmList, d.engineers, startP, plState.rmQuarters || 6);
         const rmConf = estRm.summary.conflictEngQtrs;
         const engLoadTableHtml = estRm.engRows.length
-          ? '<div class="tblw" style="box-shadow:none;border:1px solid #e2e8f0;border-radius:10px;margin-top:8px"><table class="pl-rmtbl"><thead><tr><th class="l pl-rmproj">Engineer</th>' +
+          ? '<div class="tblw" style="margin-top:8px"><table class="pl-rmtbl"><thead><tr><th class="l pl-rmproj">Engineer</th>' +
               estRm.quarters.map(q => '<th class="pl-rmqth">' + esc(q) + '</th>').join('') +
             '</tr></thead><tbody>' +
             estRm.engRows.map(er => {
               const e = er.employee;
-              return '<tr><td class="l pl-rmproj"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ' &middot; ' + esc(e.section) + ')</small>' +
+              return '<tr><td class="l pl-rmproj">' + plEngAv(e.name) + '<b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ' &middot; ' + esc(e.section) + ')</small>' +
                 (er.isConflict ? ' <span class="pl-bf red">Overbooked</span>' : '') +
                 '<div class="pl-rmpsub"><small class="nv">Peak load: ' + er.peakPct + '%</small></div></td>' +
                 er.cells.map(c => {
@@ -2645,7 +2661,7 @@
       const eActPct = e.actualAllocPct != null ? e.actualAllocPct : e.allocPct;
       const ePlPct = e.planAllocPct || 0;
       const reqSt = e.request ? '<span class="pl-risk ' + (e.request.status === 'Submitted' ? 'r-blu' : e.request.status === 'Rejected' ? 'r-red' : e.request.status === 'Requested' ? 'r-amb' : 'r-ok') + '">' + esc(e.request.status) + '</span>' : '';
-      return '<tr><td class="l"><b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ')</small></td>' +
+      return '<tr><td class="l">' + plEngAv(e.name) + '<b>' + esc(e.name) + '</b> <small class="nv">(' + esc(e.code) + ')</small></td>' +
         '<td>' + esc(e.department === 'Default' ? e.section : e.department + '/' + e.section) + '</td>' +
         '<td class="l">' + chips + '</td>' +
         '<td>' + stackedAllocBarHtml(eActPct, ePlPct) + allocBreakdownText(eActPct, ePlPct, e.freePct) + '</td>' +
