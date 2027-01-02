@@ -253,3 +253,23 @@ def test_overlapping_ecrs_and_git_commits(tmp_path):
         for message in ("[ECR0001] widen", "ECR00010 other"):
             run("commit", "-q", "--allow-empty", "-m", message)
         assert [c[3] for c in commits_of(tmp_path, "ECR0001")] == ["[ECR0001] widen"]
+
+
+def test_register_suggestions_read_only_the_tables_they_need(tmp_path):
+    from threading import RLock
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from socrtl.apps.api.spec_routes import register
+
+    def never():
+        raise AssertionError("the whole design was loaded")
+
+    spec = tmp_path / "spec" / "ip" / "spec.yaml"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("instance: top\n")
+    app = FastAPI()
+    register(app, never, RLock(), None, lambda: tmp_path, None, lambda attrs: SimpleNamespace(instances=(), files=()))
+    assert TestClient(app).get("/api/spec/registers", params={"ip": "ip"}).json() == {"registers": []}

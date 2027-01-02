@@ -162,7 +162,8 @@ class _Lazy:
 
 
 def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: Callable[[], Any] | None = None,
-             root_of: Callable[[], Any] | None = None, changes_of: Callable[[], Path] | None = None) -> None:
+             root_of: Callable[[], Any] | None = None, changes_of: Callable[[], Path] | None = None,
+             tables_of: Callable[[tuple[str, ...]], Any] | None = None) -> None:
     """``model_of``: the current design model; ``lock``: the app's write lock."""
 
     def project_root() -> Path:
@@ -378,12 +379,13 @@ def register(app: FastAPI, model_of: Callable[[], Any], lock: Any, catalog_of: C
         if not SpecName.fullmatch(ip):
             raise HTTPException(422, "not a spec name")
         def action(m: Any, root: Path) -> dict[str, Any]:
+            part = tables_of(("instances", "files")) if tables_of else None   # None: the design is loaded already
             path = root / "spec" / ip / "spec.yaml"
             data = yaml.safe_load(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
             where = data.get("instance") or str(data.get("imported_from") or "").split(" ")[0]
             if not where:
                 raise SpecError("this spec has no RTL to read registers from")
-            return {"registers": suggest_registers(m, where)}
+            return {"registers": suggest_registers(part or m, where)}
         return run(action)
 
     @app.get("/api/spec/ip-blocks", tags=["spec"])

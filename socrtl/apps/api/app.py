@@ -4182,5 +4182,12 @@ def create_app(db_path: str | Path | None = None, project: str | Path | None = N
         with SnapshotStore(db(), read_only=True) as store:
             return store.load_head(store.latest_snapshot_id()).project.root_dir
 
-    spec_routes.register(app, lambda: svc(None).model, lock, ip_catalog, light_root, changes_root)
+    def light_tables(attrs: tuple[str, ...]) -> Any:
+        """Only some tables of the latest snapshot, while the design is not loaded; None when it is."""
+        if light(None) is None:
+            return None
+        with SnapshotStore(db(), read_only=True) as store:
+            return SimpleNamespace(**store.load_tables(store.latest_snapshot_id(), attrs))
+
+    spec_routes.register(app, lambda: svc(None).model, lock, ip_catalog, light_root, changes_root, light_tables)
     return app
